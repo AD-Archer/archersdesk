@@ -18,7 +18,7 @@ import { alarmsForDevice } from "./alarmUtil";
 import { pushPresence } from "./presence";
 import { copyLayout, jumpMatches, targetPage } from "./pageJumps";
 import { unlockAudio } from "./audio";
-import { useNow, usePoll, useWakeLock, useWheelStep } from "./hooks";
+import { useFullscreen, useNow, usePoll, useWakeLock, useWheelStep } from "./hooks";
 import { useWeather } from "./widgets/Weather";
 import { nightState } from "./night";
 
@@ -29,13 +29,6 @@ const DEVICE_KEY = "archersdesk.deviceId";
 const LAST_DEVICE_KEY = "archersdesk.lastDeviceId";
 type PaneSide = "left" | "right";
 type PresenceSnap = { version: number; devices: Array<{ id: string; presence: Presence }> };
-type FullscreenElement = HTMLElement & {
-  webkitRequestFullscreen?: () => Promise<void> | void;
-};
-type FullscreenDocument = Document & {
-  webkitFullscreenElement?: Element | null;
-  webkitExitFullscreen?: () => Promise<void> | void;
-};
 
 function widgetPages(view: ViewSettings): LayoutRow[][] {
   return view.layout.pages?.length ? view.layout.pages : [view.layout.rows];
@@ -81,8 +74,6 @@ export default function Dashboard({
   // shows the control pill and page dots, and they fade again after a moment
   const [hud, setHud] = useState(true);
   const hudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [canFullscreen, setCanFullscreen] = useState(false);
   const [ringing, setRinging] = useState<Alarm | null>(null);
   const [awayNow, setAwayNow] = useState(() => Date.now());
 
@@ -315,39 +306,16 @@ export default function Dashboard({
     });
   }
 
-  // track fullscreen state (echo show / browser chrome)
-  useEffect(() => {
-    const doc = document as FullscreenDocument;
-    const el = document.documentElement as FullscreenElement;
-    setCanFullscreen(Boolean(el.requestFullscreen || el.webkitRequestFullscreen));
-    const onFs = () => setFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
-    document.addEventListener("fullscreenchange", onFs);
-    document.addEventListener("webkitfullscreenchange", onFs);
-    return () => {
-      document.removeEventListener("fullscreenchange", onFs);
-      document.removeEventListener("webkitfullscreenchange", onFs);
-    };
-  }, []);
+  // whole-page fullscreen (echo show / browser chrome) uses the native API
+  // only: the stage is already a fixed full-viewport layer, so an in-page
+  // fallback would change nothing. iPhone gets a chrome-free page from the
+  // home-screen app (manifest display: fullscreen); the embed widget has its
+  // own immersive fallback.
+  const fullscreen = useFullscreen(() => document.documentElement, { fallback: false });
 
   function toggleFullscreen() {
     unlockAudio();
-    const doc = document as FullscreenDocument;
-    const el = document.documentElement as FullscreenElement;
-    if (document.fullscreenElement || doc.webkitFullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-      doc.webkitExitFullscreen?.();
-    } else {
-      const request = el.requestFullscreen
-        ? () => el.requestFullscreen({ navigationUI: "hide" })
-        : el.webkitRequestFullscreen
-          ? () => el.webkitRequestFullscreen?.()
-          : null;
-      request?.()?.catch?.(() => {});
-    }
-    // re-request inside the gesture — some browsers only grant it here
-    (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<unknown> } }).wakeLock
-      ?.request("screen")
-      .catch(() => {});
+    fullscreen.toggle();
   }
 
   // every settings change autosaves (debounced) — no save button anywhere
@@ -882,9 +850,9 @@ export default function Dashboard({
             <path d="M10 14h.01M14 14h.01M10 17.5h.01M14 17.5h.01" />
           </svg>
         </button>
-        {canFullscreen && (
-          <button className="hud-btn fsbtn" onClick={toggleFullscreen} aria-label={fullscreen ? "exit full screen" : "full screen"} title="full screen">
-            {fullscreen ? (
+        {fullscreen.supported && (
+          <button className="hud-btn fsbtn" onClick={toggleFullscreen} aria-label={fullscreen.active ? "exit full screen" : "full screen"} title="full screen">
+            {fullscreen.active ? (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
               </svg>

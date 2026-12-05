@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EmbedFeed } from "@/lib/types";
 import EditablePopup from "../EditablePopup";
+import { useFullscreen } from "../hooks";
 import { Shell } from "./kit";
 import type { WidgetProps } from "./registry";
 
@@ -63,31 +64,6 @@ function toEmbeddable(raw: string): string {
   } catch {
     return "";
   }
-}
-
-// Safari still exposes the Fullscreen API under webkit prefixes on iOS, so
-// every touchpoint goes through these helpers instead of the bare standard.
-type FullscreenDoc = Document & {
-  webkitFullscreenElement?: Element | null;
-  webkitFullscreenEnabled?: boolean;
-  webkitExitFullscreen?: () => void;
-};
-type FullscreenBox = HTMLDivElement & { webkitRequestFullscreen?: () => void };
-
-function fullscreenElement(): Element | null {
-  const doc = document as FullscreenDoc;
-  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
-}
-
-function exitFullscreen() {
-  const doc = document as FullscreenDoc;
-  if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {});
-  else doc.webkitExitFullscreen?.();
-}
-
-function requestFullscreen(el: FullscreenBox) {
-  if (el.requestFullscreen) void el.requestFullscreen().catch(() => {});
-  else el.webkitRequestFullscreen?.();
 }
 
 function hostOf(url: string): string {
@@ -189,28 +165,13 @@ export function EmbedWidget({ settings }: WidgetProps) {
   const src = current ? toEmbeddable(current.url) : "";
 
   // fullscreen throws the frame itself over the whole display — the iframe
-  // never moves in the DOM, so playback keeps going. (a css overlay can't do
-  // this here: the pager's will-change:transform traps position:fixed, and
-  // portaling the iframe out would reload it.)
+  // never moves in the DOM, so playback keeps going (portaling it out would
+  // reload it). Where the browser has no element fullscreen (iPhone Safari)
+  // the frame becomes a fixed full-viewport layer instead: `.immersive`,
+  // which also lifts the pager's transform that would otherwise trap
+  // position:fixed (see widgets.css).
   const frameRef = useRef<HTMLDivElement>(null);
-  const [fsAvailable, setFsAvailable] = useState(false);
-  const [isFull, setIsFull] = useState(false);
-  useEffect(() => {
-    const doc = document as FullscreenDoc;
-    setFsAvailable(Boolean(doc.fullscreenEnabled || doc.webkitFullscreenEnabled));
-    const onChange = () => setIsFull(Boolean(fullscreenElement()));
-    document.addEventListener("fullscreenchange", onChange);
-    document.addEventListener("webkitfullscreenchange", onChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", onChange);
-      document.removeEventListener("webkitfullscreenchange", onChange);
-    };
-  }, []);
-
-  function toggleFullscreen() {
-    if (fullscreenElement()) exitFullscreen();
-    else if (frameRef.current) requestFullscreen(frameRef.current);
-  }
+  const fullscreen = useFullscreen(() => frameRef.current);
 
   function select(id: string) {
     setSelectedId(id);
@@ -220,8 +181,8 @@ export function EmbedWidget({ settings }: WidgetProps) {
 
   function openManager() {
     // the manager popup portals to document.body, which the fullscreen
-    // element would cover — leave fullscreen before opening it.
-    if (fullscreenElement()) exitFullscreen();
+    // element (or immersive layer) would cover — leave it before opening.
+    fullscreen.exit();
     clearForm();
     setOpen(true);
   }
@@ -280,7 +241,7 @@ export function EmbedWidget({ settings }: WidgetProps) {
   return (
     <Shell label="Embed">
       <div className="embed">
-        <div className="embed-frame" ref={frameRef}>
+        <div className={`embed-frame${fullscreen.immersive ? " immersive" : ""}`} ref={frameRef}>
           {src ? (
             <iframe
               key={current!.id}
@@ -300,13 +261,13 @@ export function EmbedWidget({ settings }: WidgetProps) {
           <button className="key embed-gear" onClick={openManager} aria-label="manage embeds">
             <GearIcon />
           </button>
-          {src && fsAvailable && (
+          {src && fullscreen.supported && (
             <button
               className="key embed-fsbtn"
-              onClick={toggleFullscreen}
-              aria-label={isFull ? "exit fullscreen" : "fullscreen"}
+              onClick={fullscreen.toggle}
+              aria-label={fullscreen.active ? "exit fullscreen" : "fullscreen"}
             >
-              {isFull ? <CompressIcon /> : <ExpandIcon />}
+              {fullscreen.active ? <CompressIcon /> : <ExpandIcon />}
             </button>
           )}
         </div>

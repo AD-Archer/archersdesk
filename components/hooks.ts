@@ -118,6 +118,99 @@ export function useWakeLock() {
   }, []);
 }
 
+// Safari before 16.4 only has the webkit-prefixed Fullscreen API, and iPhone
+// Safari has no element fullscreen at all (only <video> can go fullscreen),
+// so every touchpoint goes through these guarded helpers.
+type FullscreenDoc = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type FullscreenEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+
+/** Run a maybe-promise browser call, swallowing sync throws and rejections. */
+function quietly(call: () => Promise<unknown> | void | undefined) {
+  try {
+    void Promise.resolve(call()).catch(() => {});
+  } catch {
+    /* unsupported / not allowed — nothing to do */
+  }
+}
+
+function fullscreenElement(): Element | null {
+  const doc = document as FullscreenDoc;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+/** Full screen for one element. Uses the Fullscreen API where the browser
+ *  has it (desktop, Android, iPad); otherwise, with `fallback`, an in-page
+ *  "immersive" mode the caller renders as a fixed full-viewport layer (an
+ *  `.immersive` class) — that's how iPhone Safari gets it. Escape, the
+ *  toggle, or `exit()` leave either mode. `supported` is false until mount
+ *  so server and client markup agree. */
+export function useFullscreen(target: () => HTMLElement | null, { fallback = true } = {}) {
+  const [native, setNative] = useState<boolean | null>(null);
+  const [nativeActive, setNativeActive] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+
+  useEffect(() => {
+    const doc = document as FullscreenDoc;
+    const el = document.documentElement as FullscreenEl;
+    const canRequest = typeof el.requestFullscreen === "function" || typeof el.webkitRequestFullscreen === "function";
+    setNative(canRequest && Boolean(doc.fullscreenEnabled || doc.webkitFullscreenEnabled));
+    const onChange = () => setNativeActive(fullscreenElement() === targetRef.current());
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!immersive) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setImmersive(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [immersive]);
+
+  function exit() {
+    setImmersive(false);
+    if (fullscreenElement() !== targetRef.current()) return;
+    const doc = document as FullscreenDoc;
+    quietly(() => (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.()));
+  }
+
+  function toggle() {
+    const el = targetRef.current() as FullscreenEl | null;
+    if (!el) return;
+    if (nativeActive || immersive) return exit();
+    if (native) {
+      quietly(() =>
+        el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : el.webkitRequestFullscreen?.()
+      );
+    } else if (fallback) {
+      setImmersive(true);
+    } else {
+      return;
+    }
+    // re-request the wake lock inside the gesture — some browsers (iOS)
+    // only grant it from one
+    const nav = navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<unknown> } };
+    quietly(() => nav.wakeLock?.request("screen"));
+  }
+
+  return {
+    supported: native === true || (native === false && fallback),
+    active: nativeActive || immersive,
+    immersive,
+    toggle,
+    exit,
+  };
+}
+
 /** Wheel and trackpad scrolling as whole steps (a page at a time): deltas
  *  add up to a threshold, then one step, and the rest of that gesture —
  *  trackpad inertia, a spun wheel — is swallowed until the wheel goes quiet.

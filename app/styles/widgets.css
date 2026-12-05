@@ -2182,6 +2182,47 @@
   border-radius: 0;
 }
 
+/* immersive: the fallback where there's no element fullscreen (iPhone
+   Safari). The frame becomes a fixed full-viewport layer without leaving
+   the DOM, so the iframe keeps playing. Its page and panel carry transforms
+   (pager offset + will-change, row drag) that would become the containing
+   block for position:fixed — lift them while it's up. */
+.page:has(.embed-frame.immersive),
+.panel:has(.embed-frame.immersive) {
+  transform: none !important;
+  will-change: auto;
+}
+
+.embed-frame.immersive {
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  position: fixed;
+  inset: 0;
+  bottom: auto;
+  z-index: 30;
+  height: var(--app-height);
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  border-radius: 0;
+}
+
+/* in flow, so it fills the content box inside the safe-area padding */
+.embed-frame.immersive iframe {
+  position: relative;
+  display: block;
+}
+
+.embed-frame.immersive .key {
+  bottom: calc(var(--safe-b) + 10px);
+}
+
+.embed-frame.immersive .embed-gear.key {
+  right: calc(var(--safe-r) + 10px);
+}
+
+.embed-frame.immersive .embed-fsbtn.key {
+  right: calc(var(--safe-r) + 62px);
+}
+
 /* embed manager, inside the popup sheet: a grouped list */
 .embed-rows {
   display: flex;
